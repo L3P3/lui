@@ -158,13 +158,13 @@ let rerender_deferred = !current_first;
 
 /**
 	instances that should be rerendered in this frame
-	@type {!Array<Array<TYPE_INSTANCE>>}
+	@type {!Array<Array<?TYPE_INSTANCE>>}
 */
 let render_queue = [];
 
 /**
 	instances that should be rerendered in the next frame
-	@type {!Array<Array<TYPE_INSTANCE>>}
+	@type {!Array<Array<?TYPE_INSTANCE>>}
 */
 let render_queue_next = [];
 
@@ -1192,8 +1192,11 @@ const instance_unmount = (instance, dom_parent) => {
 			) || (
 				index = group.indexOf(instance)
 			) < 0
-		) ||
-			group.splice(index, 1);
+		) || (
+			LEGACY
+			?	group[index] = null_
+			:	group.splice(index, 1)
+		);
 	}
 }
 
@@ -2809,7 +2812,17 @@ const render = () => {
 				}
 				current_first = false_;
 			};
-			if (LEGACY || RJS) {
+			if (LEGACY) {
+				const group_length = group.length;
+				for (let i = 0; i < group_length; ++i) {
+					(
+						current = group[i]
+					) &&
+					current.dirty &&
+						current_render();
+				}
+			}
+			else if (RJS) {
 				const group_length = group.length;
 				for (let i = 0; i < group_length; ++i) {
 					(
