@@ -13,6 +13,11 @@ on:
     paths:
       - 'package.json'
   workflow_dispatch:
+    inputs:
+      size_increase_accept:
+        description: accept big size increase
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -33,9 +38,11 @@ jobs:
 
       - name: Fetch dist branch
         if: github.ref == 'refs/heads/master'
-        run: git fetch origin dist || true
+        run: git fetch origin dist:refs/remotes/origin/dist || true
 
       - name: Build
+        env:
+          LUI_SIZE_INCREASE_ACCEPT: ${{ inputs.size_increase_accept && '1' || '0' }}
         run: bun run ./build.js
 
       - name: Commit artifacts and purge cache

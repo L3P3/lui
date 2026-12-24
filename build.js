@@ -15,6 +15,7 @@ const {version} = JSON.parse(
 );
 const CI = !!process.env.CI;
 const checks_only = CI && process.env.GITHUB_REF_NAME !== 'master';
+const size_increases = [];
 
 const exec = cmd => (
 	new Promise((resolve, reject) =>
@@ -134,12 +135,16 @@ async function build(prod, legacy, rjs, extended, noeval) {
 	await writeFile(file, code_js, 'ascii');
 
 	const size_before = await old_size(filename);
-
-	let diff = String(code_js.length - size_before);
-	if (diff === '0') diff = '';
+	let size_diff = size_before && (
+		code_js.length - size_before
+	);
+	if (size_diff > 50)
+		size_increases.push(`${filename}: +${size_diff} bytes`);
+	size_diff = String(size_diff);
+	if (size_diff === '0') size_diff = '';
 	else {
-		if (!diff.startsWith('-')) diff = ' +' + diff;
-		else diff = ' ' + diff;
+		if (!size_diff.startsWith('-')) size_diff = ' +' + size_diff;
+		else size_diff = ' ' + size_diff;
 	}
 
 	console.log(`${
@@ -147,7 +152,7 @@ async function build(prod, legacy, rjs, extended, noeval) {
 	} ${
 		String(code_js.length).padStart(5, ' ')
 	}${
-		diff
+		size_diff
 	}`);
 }
 
@@ -168,11 +173,22 @@ try {
 			await build(prod, false, rjs, extended, false);
 
 		// legacy
-		await build(true, true, false, extended, false);
+		for (const prod of [false, true])
+			await build(prod, true, false, extended, false);
 
 		// noeval
-		await build(true, false, false, extended, true);
-		await build(true, false, true, extended, true);
+		for (const rjs of [false, true])
+			await build(true, false, rjs, extended, true);
+	}
+
+	if (size_increases.length) {
+		console.warn('size increase over 50 bytes:\n  ' + size_increases.join('\n  '));
+		if (
+			CI &&
+			process.env.LUI_SIZE_INCREASE_ACCEPT !== '1'
+		) {
+			throw new Error('LUI_SIZE_INCREASE_ACCEPT=1 required');
+		}
 	}
 
 	if (

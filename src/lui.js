@@ -398,18 +398,37 @@ const stack_get = () => {
 	wrapper for reuse
 	@noinline
 */
-const log_raw = (...args) => {
-	console.log(...args);
-}
+const log_raw = (
+	LEGACY || RJS
+	?	function() {
+			window_.console
+			?	console.log.apply(console, arguments)
+			:	alert([].concat(arguments).join(' '))
+		}
+	:	(...args) => console.log(...args)
+)
 
 /**
 	prints message
 	@param {string} message
+	@param {...*} items
 	@noinline
 */
-const log = (message, ...items) => {
-	log_raw('lui ' + stack_get() + ': ' + message, ...items);
-}
+const log = (
+	LEGACY || RJS
+	?	function (message, items) {
+			log_raw.apply(
+				null_,
+				['lui ' + stack_get() + ':'].concat(arguments)
+			)
+		}
+	:	(message, ...items) => (
+			log_raw(
+				'lui ' + stack_get() + ': ' + message,
+				...items
+			)
+		)
+)
 
 /**
 	throws a lui error
@@ -441,7 +460,11 @@ const callback_error = stack => {
 */
 const callback_wrap = (fn, args, stack) => {
 	try {
-		return fn(...args);
+		return (
+			LEGACY || RJS
+			?	fn.apply(null_, args)
+			:	fn(...args)
+		);
 	}
 	catch (thrown) {
 		callback_error(stack);
@@ -456,11 +479,14 @@ const callback_wrap = (fn, args, stack) => {
 	@noinline
 */
 const assert_keys = (a, b) => {
-	a !== b && (
-		!a ||
-		!b ||
-		JSON.stringify(Object_keys(a)) !== JSON.stringify(Object_keys(b))
-	) &&
+	a === b ||
+	a && b &&
+	(
+		a = Object_keys(a)
+	).length === (
+		b = Object_keys(b)
+	).length &&
+	!deps_comp_n(a, b) ||
 		error('object keys mismatch');
 }
 
@@ -562,6 +588,7 @@ const object_comp_get = object => {
 					error('object empty'),
 				object.some(key =>
 					(
+						// checks for all forbidden chars are too heavy
 						key.includes('-') ||
 						'0123456789'.includes(key.charAt(0))
 					) &&
@@ -571,14 +598,14 @@ const object_comp_get = object => {
 			VERBOSE && log('object_comp_get: ' + key),
 
 			object_comp_functions[key] = (
-			NOEVAL
-			?	object
-			:	/** @type {TYPE_OBJ_COMP} */ (
-					comp_generate(
-						object
-						.map(key => `a.${ key }!==b.` + key)
+				NOEVAL
+				?	object
+				:	/** @type {TYPE_OBJ_COMP} */ (
+						comp_generate(
+							object
+							.map(key => `a.${ key }!==b.` + key)
+						)
 					)
-				)
 			)
 		)
 	);
@@ -591,8 +618,16 @@ const object_comp_get = object => {
 	@param {!Array<string>} keys
 */
 const object_comp_eval = (a, b, keys) => {
-	if (a === b) return false;
-	for (const key of keys) if (a[key] !== b[key]) return true;
+	if (a !== b) {
+		if (LEGACY || RJS) {
+			for (let i = 0, keys_length = keys.length; i < keys_length; ++i)
+				if (a[keys[i]] !== b[keys[i]]) return true;
+		}
+		else {
+			for (const key of keys)
+				if (a[key] !== b[key]) return true;
+		}
+	}
 	return false;
 }
 
@@ -624,7 +659,7 @@ const deps_comp_get = deps => (
 			error('deps must not be empty'),
 		NOEVAL
 		?	(
-			deps.length < 5
+			deps.length < 4
 			?	deps_comp_functions[deps.length]
 			:	deps_comp_n
 		)
@@ -633,8 +668,7 @@ const deps_comp_get = deps => (
 			(
 				VERBOSE && log('deps_comp_get: ' + deps.length),
 
-				deps_comp_functions[deps.length] =
-				/** @type {TYPE_DEPS_COMP} */ (
+				deps_comp_functions[deps.length] = /** @type {TYPE_DEPS_COMP} */ (
 					comp_generate(
 						deps
 						.map((_, index) => `a[${ index }]!==b[${ index }]`)
@@ -693,16 +727,15 @@ const instance_render = (dom_parent, dom_after) => {
 		let child_nodes = null_;
 
 		try {
-			if (DEBUG) {
-				child_nodes = (0, instance.icall.component_)(
-					instance.icall.props || Object_empty
-				);
-			}
-			else {
-				child_nodes = instance.icall.component_(
-					instance.icall.props || Object_empty
-				);
-			}
+			child_nodes = (
+				DEBUG
+				?	(0, instance.icall.component_)(
+						instance.icall.props || Object_empty
+					)
+				:	instance.icall.component_(
+						instance.icall.props || Object_empty
+					)
+			);
 		}
 		catch (thrown) {
 			if (
@@ -758,8 +791,7 @@ const instance_render = (dom_parent, dom_after) => {
 			const instance_childs = (
 				instance.childs ||
 				(
-					instance.childs =
-					/** @type {Array<?TYPE_INSTANCE>} */ (
+					instance.childs = /** @type {Array<?TYPE_INSTANCE>} */ (
 						new Array_(childs_index).fill(null_)
 					)
 				)
@@ -865,9 +897,18 @@ const instance_render = (dom_parent, dom_after) => {
 			VERBOSE && log('discard childs');
 
 			if (dom) dom_parent = dom;
-			for (const child of instance.childs)
-				child &&
-					instance_unmount(child, dom_parent);
+			if (LEGACY || RJS) {
+				const childs = instance.childs, childs_length = childs.length;
+				for (let i = 0, child; i < childs_length; ++i)
+					(
+						child = childs[i]
+					) && instance_unmount(child, dom_parent);
+			}
+			else {
+				for (const child of instance.childs)
+					child &&
+						instance_unmount(child, dom_parent);
+			}
 			instance.childs = null_;
 		}
 
@@ -949,15 +990,26 @@ const instance_render = (dom_parent, dom_after) => {
 				log('props changed', object_diff(state.props_prev, props));
 
 			// remove items
-			for (const key of state.items_order_prev)
-			if (
-				LEGACY
-				?	items_map[key] == null_
-				:	!(key in items_map)
-			) {
-				VERBOSE && log('item remove: ' + key);
-				instance_unmount(state.item_childs[key], dom_parent);
-				delete state.item_childs[key];
+			/** @requireInlining */
+			const item_remove_check = key => {
+				if (
+					LEGACY
+					?	items_map[key] === undefined_
+					:	!(key in items_map)
+				) {
+					VERBOSE && log('item remove: ' + key);
+					instance_unmount(state.item_childs[key], dom_parent);
+					delete state.item_childs[key];
+				}
+			};
+			if (LEGACY || RJS) {
+				const items = state.items_order_prev, items_length = items.length;
+				for (let i = 0, key; i < items_length; ++i)
+					item_remove_check(key = items[i]);
+			}
+			else {
+				for (const key of state.items_order_prev)
+					item_remove_check(key);
 			}
 
 			state.props_prev = props;
@@ -1105,10 +1157,20 @@ const instance_unmount = (instance, dom_parent) => {
 	);
 
 	if (dom_parent || instance.needs_unmount) {
-		if (instance.childs)
-		for (const child of instance.childs)
-		if (child)
-			instance_unmount(child, dom_parent);
+		if (instance.childs) {
+			if (LEGACY || RJS) {
+				const childs = instance.childs, childs_length = childs.length;
+				for (let i = 0, child; i < childs_length; ++i)
+					(
+						child = childs[i]
+					) && instance_unmount(child, dom_parent);
+			}
+			else {
+				for (const child of instance.childs)
+					child &&
+						instance_unmount(child, dom_parent);
+			}
+		}
 
 		instance.needs_unmount &&
 			hooks_unmount(instance.slots);
@@ -1147,21 +1209,26 @@ const hooks_unmount = slots => {
 			slot = slots[--slots_index]
 		).htype
 	) {
-		case HOOK.EFFECT:
-			slot.unmount &&
-				(slot.unmount)(...slot.deps);
-			break;
-		case HOOK.ASYNC:
-			slot.deps = Array_empty;
-			break;
-		case HOOK.MAP:
-			EXTENDED &&
-				hook_map_unmount(slot);
-			break;
-		case HOOK.SUB:
-			EXTENDED &&
-				hooks_unmount(slot.slots);
-		default:
+	case HOOK.EFFECT:
+		slot.unmount && (
+			LEGACY || RJS
+			?	slot.unmount.apply(null_, slot.deps)
+			: DEBUG
+			?	(0, slot.unmount)(...slot.deps)
+			:	slot.unmount(...slot.deps)
+		);
+		break;
+	case HOOK.ASYNC:
+		slot.deps = Array_empty;
+		break;
+	case HOOK.MAP:
+		EXTENDED &&
+			hook_map_unmount(slot);
+		break;
+	case HOOK.SUB:
+		EXTENDED &&
+			hooks_unmount(slot.slots);
+	default:
 	}
 }
 
@@ -1198,7 +1265,8 @@ const list_data_index = (list_data, items_map, items_order) => {
 			);
 		}
 
-		for (const item of list_data) {
+		/** @requireInlining */
+		const item_check = item => {
 			item === null_ &&
 				error('item is null');
 			typeof item !== item_type_ref.val &&
@@ -1211,22 +1279,48 @@ const list_data_index = (list_data, items_map, items_order) => {
 				).join(',') !== item_type_ref.keys &&
 					error('item keys differ of ' + item.id)
 			);
+		};
+		if (LEGACY || RJS) {
+			const list_data_length = list_data.length;
+			for (let i = 0, item; i < list_data_length; ++i)
+				item_check(
+					item = list_data[i]
+				);
+		}
+		else {
+			for (const item of list_data)
+				item_check(item);
 		}
 	}
 
-	for (const item of list_data) {
+	/** @requireInlining */
+	const item_index = item => {
 		const key = /** @type {number|string} */ (
 			items_are_objects
 			?	item.id
 			:	item
 		);
 
-		DEBUG &&
-		key in items_map &&
+		DEBUG && (
+			LEGACY
+			?	items_map[key] !== undefined_
+			:	key in items_map
+		) &&
 			error('item key not unique: ' + key);
 
 		items_map[key] = item;
 		items_order.push(key);
+	};
+	if (LEGACY || RJS) {
+		const list_data_length = list_data.length;
+		for (let i = 0, item; i < list_data_length; ++i)
+			item_index(
+				item = list_data[i]
+			);
+	}
+	else {
+		for (const item of list_data)
+			item_index(item);
 	}
 
 	return items_are_objects;
@@ -1353,14 +1447,17 @@ export const hook_effect = (effect, deps) => {
 
 		(
 			(
-				current_slots[current_slots_index] =
-				/** @type {TYPE_SLOT} */ ({
+				current_slots[current_slots_index] = /** @type {TYPE_SLOT} */ ({
 					htype: HOOK.EFFECT,
 					deps_comp: deps_comp_get(deps),
 					deps: deps = deps || Array_empty,
 					unmount: null_,
 				})
-			).unmount = effect(...deps) || null_
+			).unmount = (
+				LEGACY || RJS
+				?	effect.apply(null_, deps)
+				:	effect(...deps)
+			) || null_
 		) &&
 			unmountup();
 	}
@@ -1376,17 +1473,25 @@ export const hook_effect = (effect, deps) => {
 		) {
 			VERBOSE && log('effect again', deps);
 
-			slot.unmount &&
-				(slot.unmount)(
-					...slot.deps
-				);
+			slot.unmount && (
+				LEGACY || RJS
+				?	slot.unmount.apply(null_, slot.deps)
+				: DEBUG
+				?	(0, slot.unmount)(...slot.deps)
+				:	slot.unmount(...slot.deps)
+			);
 			slot.unmount = null_;
 			(
 				slot.unmount = (
-					effect(
-						...(
-							slot.deps = deps
-						)
+					(
+						LEGACY || RJS
+						?	effect.apply(
+								null_,
+								slot.deps = deps
+							)
+						:	effect(
+								...(slot.deps = deps)
+							)
 					) || null_
 				)
 			) &&
@@ -1435,8 +1540,7 @@ export const hook_async = (getter, deps, fallback) => {
 			)
 			:	(
 				unmountup(),
-				slot = current_slots[current_slots_index++] =
-				/** @type {TYPE_SLOT} */ ({
+				current_slots[current_slots_index++] = slot = /** @type {TYPE_SLOT} */ ({
 					htype: HOOK.ASYNC,
 					deps_comp: deps_comp_get(deps),
 					deps: deps || Array_empty,
@@ -1456,12 +1560,16 @@ export const hook_async = (getter, deps, fallback) => {
 
 		const current_ = /** @type {TYPE_INSTANCE} */ (current);
 		const current_slots_ = /** @type {TYPE_SLOTS} */ (current_slots);
-		const promise = getter(
-			...slot.deps
+		const promise = (
+			LEGACY || RJS
+			?	getter.apply(null_, slot.deps)
+			:	getter(...slot.deps)
 		)
 		.then(value => (
 			VERBOSE && log('async end ' + instance_name_get(
-				EXTENDED ? instance_current_get(current_slots_) : current_
+				EXTENDED
+				?	instance_current_get(current_slots_)
+				:	current_
 			), value),
 
 			(
@@ -1469,7 +1577,9 @@ export const hook_async = (getter, deps, fallback) => {
 				slot.deps === deps
 			) && (
 				slot.hvalue = value,
-				EXTENDED ? dirtify_slots(current_slots_) : dirtify_instance(current_)
+				EXTENDED
+				?	dirtify_slots(current_slots_)
+				:	dirtify_instance(current_)
 			)
 		));
 		DEBUG &&
@@ -1516,8 +1626,7 @@ export const hook_state = initial => {
 		},
 		() => slot[0]
 	];
-	current_slots[current_slots_index++] =
-	/** @type {TYPE_SLOT} */ ({
+	current_slots[current_slots_index++] = /** @type {TYPE_SLOT} */ ({
 		htype: HOOK.STATE,
 		hvalue: slot,
 	});
@@ -1536,8 +1645,7 @@ export const hook_static = value => (
 		current_slots_index < current_slots.length
 		?	current_slots[current_slots_index++]
 		:	(
-			current_slots[current_slots_index++] =
-			/** @type {TYPE_SLOT} */ ({
+			current_slots[current_slots_index++] = /** @type {TYPE_SLOT} */ ({
 				htype: HOOK.STATIC,
 				hvalue: value === undefined_ ? {} : value,
 			})
@@ -1559,12 +1667,15 @@ export const hook_memo = (getter, deps) => (
 	?	(
 		VERBOSE && log('memo initial', deps),
 
-		current_slots[current_slots_index++] =
-		/** @type {TYPE_SLOT} */ ({
+		current_slots[current_slots_index++] = /** @type {TYPE_SLOT} */ ({
 			htype: HOOK.MEMO,
 			deps_comp: deps_comp_get(deps),
 			deps: deps = deps || Array_empty,
-			hvalue: getter(...deps),
+			hvalue: (
+				LEGACY || RJS
+				?	getter.apply(null_, deps)
+				:	getter(...deps)
+			),
 		})
 	).hvalue
 	// rerender?
@@ -1580,12 +1691,17 @@ export const hook_memo = (getter, deps) => (
 		?	(
 			VERBOSE && log('memo again', deps),
 
-			current_slots[current_slots_index].hvalue =
-			getter(
-				...(
-					current_slots[current_slots_index++].deps =
-					deps
-				)
+			current_slots[current_slots_index].hvalue = (
+				LEGACY || RJS
+				?	getter.apply(
+						null_,
+						current_slots[current_slots_index++].deps = deps
+					)
+				:	getter(
+						...(
+							current_slots[current_slots_index++].deps = deps
+						)
+					)
 			)
 		)
 		// do nothing?
@@ -1608,8 +1724,7 @@ export const hook_prev = (value, initial) => (
 		current_slots[current_slots_index++].hvalue = value
 	)
 	:	(
-		current_slots[current_slots_index++] =
-		/** @type {TYPE_SLOT} */ ({
+		current_slots[current_slots_index++] = /** @type {TYPE_SLOT} */ ({
 			htype: HOOK.PREV,
 			hvalue: value,
 		})
@@ -1645,10 +1760,31 @@ export const hook_callback = (callback, deps) => {
 	state.deps = deps;
 	return (
 		state.callback || (
-			state.callback = (...args) => (
-				DEBUG
-				?	callback_wrap(callback, [...state.deps, ...args], stack)
-				:	callback(...state.deps, ...args)
+			state.callback = (
+				LEGACY || RJS
+				?	function() {
+						return (
+							DEBUG
+							?	callback_wrap(
+									callback,
+									state.deps.concat(arguments),
+									stack
+								)
+							:	callback.apply(
+									null_,
+									state.deps.concat(arguments)
+								)
+						);
+					}
+				:	(...args) => (
+						DEBUG
+						?	callback_wrap(
+								callback,
+								[...state.deps, ...args],
+								stack
+							)
+						:	callback(...state.deps, ...args)
+					)
 			)
 		)
 	);
@@ -1683,12 +1819,12 @@ const hook_delay_effect = (delay, expired_set) => (
 	@return {boolean}
 */
 export const hook_delay = delay => {
-	const [expired, expired_set] = hook_state(false_);
+	const state = hook_state(false_);
 	hook_effect(
 		hook_delay_effect,
-		[delay, expired_set]
+		[delay, state[1]]
 	);
-	return expired;
+	return state[0];
 }
 
 /**
@@ -1710,8 +1846,7 @@ export const hook_sub = (getter, deps) => {
 		// had another getter before?
 		if (
 			(
-				slot =
-				/** @type {TYPE_SLOT} */ (current_slots[current_slots_index])
+				slot = /** @type {TYPE_SLOT} */ (current_slots[current_slots_index])
 			).getter !== getter
 		) {
 			VERBOSE && log('sub getter change', deps);
@@ -1754,12 +1889,10 @@ export const hook_sub = (getter, deps) => {
 
 	// initial?
 	if (
-		current_first =
-		!slot
+		current_first = !slot
 	) {
 		(
-			current_slots[current_slots_index] = slot =
-			/** @type {TYPE_SLOT} */ ({
+			current_slots[current_slots_index] = slot = /** @type {TYPE_SLOT} */ ({
 				htype: HOOK.SUB,
 				deps_comp: deps_comp_get(deps),
 				deps: deps || Array_empty,
@@ -1768,8 +1901,7 @@ export const hook_sub = (getter, deps) => {
 				clean: true_,
 				slots: [],
 			})
-		).slots[0] =
-		/** @type {TYPE_SLOT} */ ({
+		).slots[0] = /** @type {TYPE_SLOT} */ ({
 			htype: HOOK.HEAD_SUB,
 			hparent: current_slots,
 			hslot: slot,
@@ -1780,8 +1912,10 @@ export const hook_sub = (getter, deps) => {
 	current_slots_index = 1;
 
 	try {
-		slot.hvalue = getter(
-			...slot.deps
+		slot.hvalue = (
+			LEGACY || RJS
+			?	getter.apply(null_, slot.deps)
+			:	getter(...slot.deps)
 		);
 	}
 	catch (thrown) {
@@ -1882,8 +2016,7 @@ export const hook_map = (getter, list_data, deps) => {
 
 	// initial?
 	if (!slot) {
-		current_slots[current_slots_index_before - 1] = slot =
-		/** @type {TYPE_SLOT} */ ({
+		current_slots[current_slots_index_before - 1] = slot = /** @type {TYPE_SLOT} */ ({
 			htype: HOOK.MAP,
 			deps_comp: deps_comp_get(deps),
 			deps: deps || Array_empty,
@@ -1905,26 +2038,41 @@ export const hook_map = (getter, list_data, deps) => {
 		if (slot.list_data !== list_data) {
 			slot.list_data = list_data;
 			// remove items
-			for (const key of slot.items_order) {
-				if (
-					LEGACY
-					?	items_data_map[key] !== undefined_
-					:	key in items_data_map
-				) continue;
-
-				VERBOSE && log('map item remove: ' + key);
-				hooks_unmount(slot.items_map[key]);
-				delete slot.items_map[key];
+			if (LEGACY || RJS) {
+				const items = slot.items_order, items_length = items.length;
+				for (let i = 0, key; i < items_length; ++i) {
+					if (
+						LEGACY
+						?	items_data_map[
+								key = items[i]
+							] !== undefined_
+						:	(
+								key = items[i]
+							) in items_data_map
+					) continue;
+					key = /** @type {string} */ (key);
+					VERBOSE && log('map item remove: ' + key);
+					hooks_unmount(slot.items_map[key]);
+					delete slot.items_map[key];
+				}
+			}
+			else {
+				for (const key of slot.items_order) {
+					if (key in items_data_map) continue;
+					VERBOSE && log('map item remove: ' + key);
+					hooks_unmount(slot.items_map[key]);
+					delete slot.items_map[key];
+				}
 			}
 		}
 	}
 
 	// run/rerun all items
-	for (const key of items_order) {
+	/** @requireInlining */
+	const item_render = key => {
 		let slots = slot.items_map[key];
 		if (
-			current_first =
-			!slots
+			current_first = !slots
 		) {
 			VERBOSE && log('map item add: ' + key);
 
@@ -1962,9 +2110,18 @@ export const hook_map = (getter, list_data, deps) => {
 			current_slots_index = 1;
 
 			try {
-				slots[0].hvalue = getter(
-					slots[0].item_data = items_data_map[key],
-					...slot.deps
+				slots[0].hvalue = (
+					LEGACY || RJS
+					?	getter.apply(
+							null_,
+							[
+								slots[0].item_data = items_data_map[key]
+							].concat(slot.deps)
+						)
+					:	getter(
+							slots[0].item_data = items_data_map[key],
+							...slot.deps
+						)
 				);
 			}
 			catch (thrown) {
@@ -1980,6 +2137,17 @@ export const hook_map = (getter, list_data, deps) => {
 			);
 		}
 		slot.hvalue.push(slots[0].hvalue);
+	};
+	if (LEGACY || RJS) {
+		const items_order_length = items_order.length;
+		for (let i = 0, key; i < items_order_length; ++i)
+			item_render(
+				key = items_order[i]
+			);
+	}
+	else {
+		for (const key of items_order)
+			item_render(key);
 	}
 
 	// context pop
@@ -1997,8 +2165,19 @@ export const hook_map = (getter, list_data, deps) => {
 	@noinline
 */
 const hook_map_unmount = slot => {
-	for (const key of slot.items_order)
-		hooks_unmount(slot.items_map[key]);
+	if (LEGACY || RJS) {
+		const items = slot.items_order, items_length = items.length;
+		for (let i = 0; i < items_length; ++i)
+			hooks_unmount(
+				slot.items_map[
+					items[i]
+				]
+			);
+	}
+	else {
+		for (const key of slot.items_order)
+			hooks_unmount(slot.items_map[key]);
+	}
 }
 
 /**
@@ -2097,32 +2276,91 @@ export const hook_model = (mutations, init_arg) => {
 	];
 	DEBUG &&
 		callback_wrap(state_check, [slot[0]], stack + ' -> #init');
-	for (const key of Object_keys(mutations)) {
-		slot[1][key] = (...args) => {
-			VERBOSE && log('model ' + instance_name_get(
-				EXTENDED ? instance_current_get(current_slots_) : current_
-			) + ' -> #' + key, args);
-			const value = (
-				DEBUG
-				?	callback_wrap(mutations[key], [slot[0], ...args], stack + ' -> #' + key)
-				:	mutations[key](slot[0], ...args)
-			);
-			if (slot[0] !== value) {
-				DEBUG &&
-					callback_wrap(state_check, [value], stack + ' -> #' + key);
-				slot[0] = value;
-				EXTENDED ? dirtify_slots(current_slots_) : dirtify_instance(current_);
-				if (
-					EXTENDED
-					?	current_slots === current_slots_
-					:	current === current_
-				) throw dom_cache;
-			}
-			return value;
-		};
+
+	// FIXME CLOSURE COMPILER duplicated as ...args always causes polyfill instead of plain arguments and function() is kept in newer built
+	if (LEGACY || RJS) {
+		const keys = Object_keys(mutations), keys_length = keys.length;
+		for (let i = 0; i < keys_length; ++i) {
+			const key = keys[i];
+			slot[1][key] = function() {
+				VERBOSE && log(
+					'model ' + instance_name_get(
+						EXTENDED
+						?	instance_current_get(current_slots_)
+						:	current_
+					) + ' -> #' + key,
+					arguments
+				);
+				const value = (
+					DEBUG
+					?	callback_wrap(
+							mutations[key],
+							[
+								slot[0]
+							].concat(arguments),
+							stack + ' -> #' + key
+						)
+					:	mutations[key].apply(
+							null_,
+							[
+								slot[0]
+							].concat(arguments)
+						)
+				);
+				if (slot[0] !== value) {
+					DEBUG &&
+						callback_wrap(state_check, [value], stack + ' -> #' + key);
+					slot[0] = value;
+					EXTENDED ? dirtify_slots(current_slots_) : dirtify_instance(current_);
+					if (
+						EXTENDED
+						?	current_slots === current_slots_
+						:	current === current_
+					) throw dom_cache;
+				}
+				return value;
+			};
+		}
 	}
-	current_slots[current_slots_index++] =
-	/** @type {TYPE_SLOT} */ ({
+	else {
+		for (const key of Object_keys(mutations)) {
+			slot[1][key] = (...args) => {
+				VERBOSE && log(
+					'model ' + instance_name_get(
+						EXTENDED
+						?	instance_current_get(current_slots_)
+						:	current_
+					) + ' -> #' + key,
+					args
+				);
+				const value = (
+					DEBUG
+					?	callback_wrap(
+							mutations[key],
+							[
+								slot[0],
+								...args
+							],
+							stack + ' -> #' + key
+						)
+					:	mutations[key](slot[0], ...args)
+				);
+				if (slot[0] !== value) {
+					DEBUG &&
+						callback_wrap(state_check, [value], stack + ' -> #' + key);
+					slot[0] = value;
+					EXTENDED ? dirtify_slots(current_slots_) : dirtify_instance(current_);
+					if (
+						EXTENDED
+						?	current_slots === current_slots_
+						:	current === current_
+					) throw dom_cache;
+				}
+				return value;
+			};
+		}
+	}
+	current_slots[current_slots_index++] = /** @type {TYPE_SLOT} */ ({
 		htype: HOOK.MODEL,
 		hvalue: slot,
 	});
@@ -2131,20 +2369,23 @@ export const hook_model = (mutations, init_arg) => {
 
 /**
 	syncs dom attributes
+	@param {HTMLElement} dom
 	@param {?TYPE_PROPS} attributes null when no attributes are used
-	@return {HTMLElement}
+	@return {HTMLElement} the same dom for chaining
 */
-const hook_dom_common = attributes => {
-	DEBUG &&
-		assert_hook_equal(!attributes, 'attributes presence');
-	const {dom} = current;
-
+const hook_dom_common = (dom, attributes) => {
 	DEBUG_INTERNAL &&
 	!dom &&
 		error('hook_dom_common without dom');
 
+	DEBUG &&
+		assert_hook_equal(!attributes, 'attributes presence');
+
 	if (attributes) {
-		for (const key of hook_object_changes(attributes)) {
+		// FIXME CLOSURE COMPILER make parameter/locals when inlining is fixed
+		let key, classes, flag;
+		/** @requireInlining */
+		const change_react = () => {
 			DEBUG &&
 			key.length > 1 &&
 			key.charAt(0).toLowerCase() !== key.charAt(0) &&
@@ -2155,64 +2396,140 @@ const hook_dom_common = attributes => {
 				?	key
 				:	key.charCodeAt(0)
 			) {
-				case (LEGACY ? 'F' : 70):
-					DEBUG && (
-						typeof attributes.F === 'object' &&
-						attributes.F ||
-							error('invalid css flags')
-					);
+			case (
+				LEGACY
+				?	'F'
+				:	70
+			): {
+				DEBUG && (
+					typeof attributes.F === 'object' &&
+					attributes.F ||
+						error('invalid css flags')
+				);
 
-					dom.className = (
-						Object_keys(
+				classes = '';
+				if (LEGACY || RJS) {
+					for (flag in attributes.F)
+						if (attributes.F[flag])
+							classes += flag + ' ';
+				}
+				else {
+					for (
+						flag of Object_keys(
 							/** @type {!Object} */ (attributes.F)
 						)
-						.filter(key => attributes.F[key])
-						.join(' ')
-					);
+					)
+						if (attributes.F[flag])
+							classes += flag + ' ';
+				}
+				dom.className = classes;
 
-					VERBOSE && log('dom flags', dom.className.split(' '));
-
-					continue;
-				case (LEGACY ? 'R' : 82):
-					DEBUG &&
-					typeof attributes.R !== 'function' &&
-						error('invalid ref');
-
-					(attributes.R)(dom);
-				case (LEGACY ? 'C' : 67):
-				case (LEGACY ? 'D' : 68):
-				case (LEGACY ? 'S' : 83):
-					continue;
+				VERBOSE && log(
+					'dom flags',
+					classes
+				);
+				break;
 			}
-			DEBUG &&
-			key.charCodeAt(0) < 97 &&
-				error('invalid prop: ' + key);
-
-			VERBOSE && log('dom prop ' + key, attributes[key]);
-
-			dom[key] = attributes[key];
+			case (
+				LEGACY
+				?	'R'
+				:	82
+			):
+				DEBUG &&
+				typeof attributes.R !== 'function' &&
+					error('invalid ref');
+				if (DEBUG)
+					(0, attributes.R)(dom);
+				else
+					attributes.R(dom);
+			case (
+				LEGACY
+				?	'C'
+				:	67
+			):
+			case (
+				LEGACY
+				?	'D'
+				:	68
+			):
+			case (
+				LEGACY
+				?	'S'
+				:	83
+			):
+				break;
+			default:
+				DEBUG &&
+				key.charCodeAt(0) < 97 &&
+					error('invalid prop: ' + key);
+				VERBOSE && log('dom prop ' + key, attributes[key]);
+				dom[key] = attributes[key];
+			}
+		};
+		if (LEGACY || RJS) {
+			const keys = hook_object_changes(attributes), keys_length = keys.length;
+			for (let i = 0; i < keys_length; ++i) {
+				key = keys[i];
+				change_react();
+			}
+		}
+		else {
+			for (key of hook_object_changes(attributes))
+				change_react();
 		}
 
 		DEBUG &&
 			assert_hook_equal(!attributes.D, 'dataset presence');
-		if (attributes.D)
-		for (const key of hook_object_changes(attributes.D)) {
-			VERBOSE && log('dom data ' + key + '=' + attributes.D[key]);
-			if (LEGACY || RJS)
-				dom.setAttribute(
-					'data-' + key.replace(regexp_uppercase, '-$&').toLowerCase(),
-					/** @type {string} */ (attributes.D[key])
-				);
-			else
-				dom.dataset[key] = /** @type {string} */ (attributes.D[key]);
+		if (attributes.D) {
+			// FIXME CLOSURE COMPILER make parameter when inlining is fixed
+			let key;
+			/** @requireInlining */
+			const data_set = () => {
+				VERBOSE && log('dom data ' + key + '=' + attributes.D[key]);
+				if (LEGACY || RJS)
+					dom.setAttribute(
+						'data-' + (
+							key
+								.replace(regexp_uppercase, '-$&')
+								.toLowerCase()
+						),
+						/** @type {string} */ (attributes.D[key])
+					);
+				else
+					dom.dataset[key] = /** @type {string} */ (attributes.D[key]);
+			};
+			if (LEGACY || RJS) {
+				const keys = hook_object_changes(attributes.D), keys_length = keys.length;
+				for (let i = 0; i < keys_length; ++i) {
+					key = keys[i];
+					data_set();
+				}
+			}
+			else {
+				for (key of hook_object_changes(attributes.D))
+					data_set();
+			}
 		}
 
 		DEBUG &&
 			assert_hook_equal(!attributes.S, 'style presence');
-		if (attributes.S)
-		for (const key of hook_object_changes(attributes.S)) {
-			VERBOSE && log('dom css ' + key + '=' + attributes.S[key]);
-			dom.style[key] = attributes.S[key];
+		if (attributes.S) {
+			/** @requireInlining */
+			const style_set = key => {
+				VERBOSE && log('dom css ' + key + '=' + attributes.S[key]);
+				dom.style[key] = attributes.S[key];
+			};
+			if (LEGACY || RJS) {
+				const keys = hook_object_changes(attributes.S), keys_length = keys.length;
+				for (let i = 0; i < keys_length; ++i) {
+					const key = keys[i];
+					style_set(key);
+				}
+			}
+			else {
+				for (const key of hook_object_changes(attributes.S))
+					style_set(key);
+			}
 		}
 	}
 	return dom;
@@ -2238,13 +2555,15 @@ export const hook_dom = (descriptor, attributes) => (
 				error('hook_dom cannot have a ref')
 		)
 	),
-	current.dom === null_ && (
-		current.dom = /** @type {HTMLElement} */ (
-			dom_get(descriptor)
-			.cloneNode(true_)
-		)
-	),
-	hook_dom_common(attributes || null_)
+	hook_dom_common(
+		current.dom || (
+			current.dom = /** @type {HTMLElement} */ (
+				dom_get(descriptor)
+				.cloneNode(true_)
+			)
+		),
+		attributes || null_
+	)
 )
 
 
@@ -2393,11 +2712,11 @@ const render = () => {
 		++rerender_count > 10 &&
 			error('rerender loop detected');
 		render_queue = [];
-		for (const group of queue) {
-			if (group)
-			for (current of group) {
-				// already rerendered?
-				if (!current.dirty) continue;
+		// FIXME CLOSURE COMPILER uncomment after https://github.com/google/closure-compiler/blob/master/src/com/google/javascript/jscomp/InlineFunctions.java#L328-L338
+		// /** @requireInlining */
+		const group_render = group => {
+			/** @requireInlining */
+			const current_render = () => {
 				// simple update?
 				if (current.dom) {
 					instance_render(null_, null_);
@@ -2433,7 +2752,7 @@ const render = () => {
 						while (
 							++index < childs_length &&
 							(
-								childs[index] &&
+								!childs[index] ||
 								!(
 									dom_after = childs[index].dom_first
 								)
@@ -2452,28 +2771,70 @@ const render = () => {
 						dom_after
 					);
 
-					if (instance.dom_first !== dom_first)//TODO it better
-					while (
-						!(
-							instance = instance.iparent
-						).dom
-					) {
-						dom_first = null_;
-						for (const child of instance.childs) {//TODO skip n items if possible
+					if (instance.dom_first !== dom_first)
+					while (!instance.iparent.dom) {
+						const {iparent} = instance;
+						// a different previous first node belongs to an unaffected earlier sibling?
+						if (
+							dom_first &&
+							iparent.dom_first !== dom_first
+						) break;
+						// old first nodes match, all preceding siblings are empty?
+						// find new first dom node
+						dom_first = iparent.dom_first;
+						let dom_first_new = null_;
+						const {childs} = iparent, childs_length = childs.length;
+						for (
+							let index = (
+								iparent.dom_first === dom_first
+								?	instance.parent_index
+								:	0
+							), child;
+							index < childs_length;
+							++index
+						) {
 							if (
-								child &&
 								(
-									dom_first = child.dom_first
+									child = childs[index]
+								) && (
+									dom_first_new = child.dom_first
 								)
 							)
 								break;
 						}
-						if (dom_first === instance.dom_first) break;
-						instance.dom_first = dom_first;
+						if (dom_first_new === dom_first) break;
+						iparent.dom_first = dom_first_new;
+						instance = iparent;
 					}
 				}
 				current_first = false_;
+			};
+			if (LEGACY || RJS) {
+				const group_length = group.length;
+				for (let i = 0; i < group_length; ++i) {
+					(
+						current = group[i]
+					).dirty &&
+						current_render();
+				}
 			}
+			else {
+				for (current of group)
+					current.dirty &&
+						current_render();
+			}
+		};
+		if (LEGACY || RJS) {
+			const queue_length = queue.length;
+			for (let i = 0, group; i < queue_length; ++i)
+				(
+					group = queue[i]
+				) && group_render(group);
+		}
+		else {
+			for (const group of queue)
+				group &&
+					group_render(group);
 		}
 	}
 	rerender_deferred = false_;
@@ -2595,15 +2956,8 @@ const dom_get = descriptor => {
 			!descriptor.endsWith(']') &&
 				error('dom: ] missing');
 
-			for (
-				const sqbi of
-				descriptor
-				.substring(
-					index_sqb + 1,
-					descriptor.length - 1
-				)
-				.split('][')
-			) {
+			/** @requireInlining */
+			const attribute_set = sqbi => {
 				DEBUG &&
 				!sqbi &&
 					error('dom: empty attribute');
@@ -2631,10 +2985,9 @@ const dom_get = descriptor => {
 						:	sqbi.substr(0, eqi)
 					);
 					eqi < 0
-					? dom[sqbi] = true_
+					?	dom[sqbi] = true_
 					: flag_style_writable || key !== 'style'
-					?	dom[key] =
-							sqbi.substr(eqi + 1)
+					?	dom[key] = sqbi.substr(eqi + 1)
 					:	dom.setAttribute(
 							key,
 							sqbi.substr(eqi + 1)
@@ -2643,13 +2996,34 @@ const dom_get = descriptor => {
 				else {
 					eqi > 0
 					?	dom[
-								LEGACY
-								?	sqbi.substring(0, eqi)
-								:	sqbi.substr(0, eqi)
-							] =
-								sqbi.substr(eqi + 1)
+							LEGACY
+							?	sqbi.substring(0, eqi)
+							:	sqbi.substr(0, eqi)
+						] = sqbi.substr(eqi + 1)
 					:	dom[sqbi] = true_;
 				}
+			};
+			if (LEGACY || RJS) {
+				const attributes = (
+					descriptor.substring(
+						index_sqb + 1,
+						descriptor.length - 1
+					)
+					.split('][')
+				), attributes_length = attributes.length;
+				for (let i = 0, sqbi; i < attributes_length; ++i)
+					attribute_set(
+						sqbi = attributes[i]
+					);
+			}
+			else {
+				for (const sqbi of
+					descriptor.substring(
+						index_sqb + 1,
+						descriptor.length - 1
+					).split('][')
+				)
+					attribute_set(sqbi);
 			}
 		}
 	}
@@ -2715,12 +3089,18 @@ const component_dom_get = descriptor => {
 		*/
 		component_dom_cache[descriptor] = component = props => (
 			current = /** @type {TYPE_INSTANCE} */ (current),
-			current_first && (
-				current.dom = /** @type {HTMLElement} */ (
-					dom.cloneNode(true_)
-				)
+			hook_dom_common(
+				(
+					current_first
+					?	(
+						current.dom = /** @type {HTMLElement} */ (
+							dom.cloneNode(true_)
+						)
+					)
+					:	current.dom
+				),
+				props
 			),
-			hook_dom_common(props),
 			props && props.C || null_
 		);
 
@@ -2736,10 +3116,8 @@ const component_dom_get = descriptor => {
 */
 export const reset = () => {
 	// core rendering state
-	current =
-		current_slots = null_;
-	current_slots_index =
-		rerender_requested = 0;
+	current = current_slots = null_;
+	current_slots_index = rerender_requested = 0;
 	rerender_deferred = false_;
 	render_queue = [];
 	render_queue_next = [];
@@ -2756,8 +3134,7 @@ DEBUG && (
 	window_.onerror = () => (
 		current &&
 			log('error in component'),
-		render_queue =
-		render_queue_next = [],
+		render_queue = render_queue_next = [],
 		false_
 	)
 );
@@ -2796,6 +3173,10 @@ if (LEGACY || RJS) {
 		@type {function(this:Array, *):!Array}
 	*/
 	(function(value) {
+		DEBUG &&
+		arguments.length > 1 &&
+			error('fill polyfill does not support start/end');
+
 		for (
 			var length = this.length,
 				index = 0;
@@ -2847,6 +3228,10 @@ if (LEGACY || RJS) {
 		@type {function(this:Array, function(*, number):boolean):!Array}
 	*/
 	(function(callback) {
+		DEBUG &&
+		arguments.length > 2 &&
+			error('filter polyfill does not support thisArg');
+
 		for (
 			var result = [],
 				length = this.length,
@@ -2866,6 +3251,10 @@ if (LEGACY || RJS) {
 	 * @type {function(this:Array, function(*, number):boolean):*}
 	*/
 	(function(callback) {
+		DEBUG &&
+		arguments.length > 2 &&
+			error('find polyfill does not support thisArg');
+
 		var index = this.findIndex(callback);
 		if (index >= 0) {
 			return this[index];
@@ -2878,6 +3267,10 @@ if (LEGACY || RJS) {
 		@type {function(this:Array, function(*, number):boolean):number}
 	*/
 	(function(callback) {
+		DEBUG &&
+		arguments.length > 2 &&
+			error('findIndex/forEach polyfill does not support thisArg');
+
 		for (
 			var length = this.length,
 				index = 0;
@@ -2897,6 +3290,10 @@ if (LEGACY || RJS) {
 		@type {function(this:(Array|String), *):boolean}
 	*/
 	(function(value) {
+		DEBUG &&
+		arguments.length > 1 &&
+			error('includes polyfill does not support fromIndex');
+
 		return this.indexOf(value) >= 0;
 	}),
 
@@ -2923,6 +3320,10 @@ if (LEGACY || RJS) {
 		@type {function(this:Array, function(*, number):*):!Array}
 	*/
 	(function(callback) {
+		DEBUG &&
+		arguments.length > 1 &&
+			error('map polyfill does not support thisArg');
+
 		for (
 			var result = [],
 				length = this.length,
@@ -2940,6 +3341,10 @@ if (LEGACY || RJS) {
 		@type {function(this:Array, function(*, number):boolean):boolean}
 	*/
 	(function(callback) {
+		DEBUG &&
+		arguments.length > 1 &&
+			error('some polyfill does not support thisArg');
+
 		return this.findIndex(callback) >= 0;
 	}),
 
@@ -2951,6 +3356,10 @@ if (LEGACY || RJS) {
 		@type {function(this:Array, *)}
 	*/
 	(function(item) {
+		DEBUG &&
+		arguments.length > 1 &&
+			error('push polyfill supports only 1 item');
+
 		this[this.length] = item;
 	}),
 
@@ -2963,13 +3372,24 @@ if (LEGACY || RJS) {
 		?	(window_['_'] = this, this_ = window_)
 		:	(Object_.prototype['_'] = this);
 		switch (args ? args.length : 0) {
-			case 0: return this_['_']();
-			case 1: return this_['_'](args[0]);
-			case 2: return this_['_'](args[0], args[1]);
-			case 3: return this_['_'](args[0], args[1], args[2]);
-			case 4: return this_['_'](args[0], args[1], args[2], args[3]);
-			case 5: return this_['_'](args[0], args[1], args[2], args[3], args[4]);
-			default: return this_['_'](args[0], args[1], args[2], args[3], args[4], args[5]);
+		case 0:
+			return this_['_']();
+		case 1:
+			return this_['_'](args[0]);
+		case 2:
+			return this_['_'](args[0], args[1]);
+		case 3:
+			return this_['_'](args[0], args[1], args[2]);
+		case 4:
+			return this_['_'](args[0], args[1], args[2], args[3]);
+		case 5:
+			return this_['_'](args[0], args[1], args[2], args[3], args[4]);
+		default:
+			DEBUG &&
+			args.length > 6 &&
+				error('apply polyfill supports only up to 6 arguments');
+
+			return this_['_'](args[0], args[1], args[2], args[3], args[4], args[5]);
 		}
 	}),
 
@@ -3065,6 +3485,7 @@ if (LEGACY || RJS) {
 		@type {function(this:string, string):!Array<string>}
 	*/
 	(function(separator) {
+		// limit argument ignored
 		for (
 			var result = [],
 				length = this.length,
@@ -3075,8 +3496,7 @@ if (LEGACY || RJS) {
 			(index_tail = this.indexOf(separator, index_head)) >= 0;
 			index_head = index_tail + separator_length
 		) {
-			result[++result_index] =
-				this.substring(index_head, index_tail);
+			result[++result_index] = this.substring(index_head, index_tail);
 		}
 		if (index_head < length) {
 			result[++result_index] = this.substr(index_head);
@@ -3089,6 +3509,10 @@ if (LEGACY || RJS) {
 		@type {function(this:string, number):string}
 	*/
 	(function(start) {
+		DEBUG &&
+		arguments.length > 1 &&
+			error('substr polyfill does not support length');
+
 		return this.substring(start, this.length);
 	}),
 
@@ -3097,6 +3521,15 @@ if (LEGACY || RJS) {
 		@type {function(this:string, number, number):string}
 	*/
 	(function(start, end) {
+		DEBUG && (
+			start >= 0 ||
+				error('substring polyfill needs positive start'),
+			end >= 0 ||
+				error('substring polyfill needs positive end'),
+			end < start &&
+				error('substring polyfill start must be before end')
+		);
+
 		for (
 			var result = '';
 			start < end;

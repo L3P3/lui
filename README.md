@@ -415,7 +415,7 @@ This variant supports older browsers.
 
 ### Legacy variant
 
-In case you want to support browsers down to Internet Explorer 5, you can use the legacy variant `lui.legacy.js`. It has many tiny polyfills included so you do not need to care about that stuff.
+In case you want to support very old browsers, you can use the legacy variant `lui.legacy.js`. It has many tiny polyfills included so you do not need to care about that stuff. Internet Explorer 5 is the oldest browser that offers `document.createElement()` and `.cloneNode()` so there is the baseline.
 
 Of course, your code still needs to have the most basic _syntax_, so no arrow functions, no `const` or `let`, no deconstructing, no trailing commas and so on. Transpilers like closure compiler with the target set to ES3 take care of most of that. But you can out of the box use _methods_ like `[].map`, `Object.assign` or `fn.apply()`. And yes, IE5 does not come with that! In order to not get a second set of polyfills from your transpiler, [set it up to not include them](https://github.com/google/closure-compiler/wiki/Polyfills).
 
@@ -425,9 +425,7 @@ See the [demo section](#demos) for examples.
 
 ### Noeval variant
 
-Some websites forbid libraries generating code at runtime. This library uses this cool feature to speed up some things but if you cannot use lui due to CSP, use this variant.
-
-It may be slightly slower in theory but probably you would not notice the difference in practice.
+Some websites forbid generating code at runtime via CSP. lui usually does that but this variant does not.
 
 Check out this example with restrcting CSP: [normal lui](https://l3p3.de/dev/lui/todo-legacy.html?noeval=0) and [noeval lui](https://l3p3.de/dev/lui/todo-legacy.html?noeval=1). See the console and network tab to see what happens in the background.
 
