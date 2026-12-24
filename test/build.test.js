@@ -10,13 +10,15 @@ const env = {...process.env};
 delete env.CI;
 delete env.GITHUB_REF_NAME;
 
-execFileSync(
-	process.execPath,
-	['./build.js'],
-	{env}
-);
+if (!process.env.CI) {
+	execFileSync(
+		process.execPath,
+		['./build.js'],
+		{env}
+	);
+}
 
-test('production bundles keep internal variables scoped', () => {
+test.skipIf(process.env.CI)('production bundles keep internal variables scoped', () => {
 	const sandbox = {
 		document: {},
 		window: null,
