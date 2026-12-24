@@ -415,9 +415,18 @@ This variant supports older browsers.
 
 ### Legacy variant
 
-In case you want to support very old browsers, you can use the legacy variant `lui.legacy.js`. It has many tiny polyfills included so you do not need to care about that stuff. Internet Explorer 5 is the oldest browser that offers `document.createElement()` and `.cloneNode()` so there is the baseline.
+In case you want to support very old browsers, you can use the legacy variant `lui.legacy.js`.
+
+Internet Explorer 5 is the oldest browser that offers `document.createElement()` and `.cloneNode()` so there is the baseline.
 
 Of course, your code still needs to have the most basic _syntax_, so no arrow functions, no `const` or `let`, no deconstructing, no trailing commas and so on. Transpilers like closure compiler with the target set to ES3 take care of most of that. But you can out of the box use _methods_ like `[].map`, `Object.assign` or `fn.apply()`. And yes, IE5 does not come with that! In order to not get a second set of polyfills from your transpiler, [set it up to not include them](https://github.com/google/closure-compiler/wiki/Polyfills).
+
+lui supplies these polyfills:
+
+- `Object.assign()`, `.entries()`, `.keys()`, `.values()`
+- `fn.apply()`
+- `[].concat()`, `.fill()`, `.filter()`, `.find()`, `.findIndex()`, `.forEach()`, `.includes()`, `.indexOf()`, `.join()`, `.map()`, `.push()`, `.some()`
+- `''.charAt()`, `.includes()`, `.indexOf()`, `.split()`, `.substr()`, `.substring()`
 
 When using lui's polyfills, note that they are not complete or true to specification at all but just made to make lui itself work. Many methods are not included and some have some restrictions thay _may_ cause issues in unusual use cases. Polyfills already take up about a quarter of the file so I want to keep them small, but pretty fast.
 
